@@ -1,0 +1,231 @@
+name: launcher-ipa
+
+on:
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - '**.md'
+  workflow_dispatch:
+    inputs:
+      sidecar_run_id:
+        description: 'Optional pinned metal4-sidecar workflow run ID (requires sidecar_sha; never blind latest)'
+        required: false
+        default: ''
+      sidecar_sha:
+        description: 'Commit SHA matching sidecar_run_id'
+        required: false
+        default: ''
+      trollstore_jit_ent:
+        description: 'Also package TrollStore .tipa with JIT entitlement (0 or 1)'
+        required: false
+        default: '1'
+
+jobs:
+  prepare-sidecar:
+    runs-on: macos-26
+    outputs:
+      sidecar_sha: ${{ steps.resolve.outputs.sidecar_sha }}
+      sidecar_run_id: ${{ steps.resolve.outputs.sidecar_run_id }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve or build pinned Sidecar artifact
+        id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_RUN_ID: ${{ inputs.sidecar_run_id }}
+          INPUT_SHA: ${{ inputs.sidecar_sha }}
+        run: |
+          set -euo pipefail
+          mkdir -p sidecar-dist
+          if [ -n "$INPUT_RUN_ID" ]; then
+            if [ -z "$INPUT_SHA" ]; then
+              echo "ERROR: sidecar_run_id requires explicit sidecar_sha (blind latest is forbidden)" >&2
+              exit 1
+            fi
+            gh run download "$INPUT_RUN_ID" -n "sidecar-${INPUT_SHA}-abi1" -D sidecar-dist
+            echo "sidecar_sha=${INPUT_SHA}" >> "$GITHUB_OUTPUT"
+            echo "sidecar_run_id=${INPUT_RUN_ID}" >> "$GITHUB_OUTPUT"
+          else
+            PICK=""
+            for app in $(ls -d /Applications/Xcode_26*.app /Applications/Xcode*.app 2>/dev/null | sort -V -r); do
+              v=$(basename "$app" | sed -E 's/Xcode_?([0-9]+).*/\1/')
+              if [ -n "$v" ] && [ "$v" -ge 26 ] 2>/dev/null; then PICK="$app"; break; fi
+            done
+            if [ -n "$PICK" ]; then
+              sudo xcode-select -s "$PICK/Contents/Developer"
+            fi
+            chmod +x metal4-sidecar/build_ios.sh
+            SIDECAR_COMMIT="${{ github.sha }}" ./metal4-sidecar/build_ios.sh sidecar-dist
+            echo "sidecar_sha=${{ github.sha }}" >> "$GITHUB_OUTPUT"
+            echo "sidecar_run_id=${{ github.run_id }}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Upload locked sidecar bundle for packaging job
+        uses: actions/upload-artifact@v4
+        with:
+          name: sidecar-${{ steps.resolve.outputs.sidecar_sha }}-abi1
+          path: sidecar-dist/*
+          if-no-files-found: error
+
+  build-ipa:
+    needs: prepare-sidecar
+    runs-on: macos-26
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download pinned sidecar bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: sidecar-${{ needs.prepare-sidecar.outputs.sidecar_sha }}-abi1
+          path: sidecar-dist
+
+      - name: Checkout pinned Air launcher base and apply launcher-overlay
+        env:
+          GIT_LFS_SKIP_SMUDGE: "1"
+        run: |
+          set -euo pipefail
+          source VERSION_PINS.env
+          rm -rf launcher
+          if ! git clone "${AIR_REPO_URL}" launcher; then
+            echo "Mirror clone failed, falling back to ${AIR_UPSTREAM_URL}"
+            rm -rf launcher
+            git clone "${AIR_UPSTREAM_URL}" launcher
+          fi
+          git -C launcher checkout --detach "${AIR_BASE_COMMIT}"
+          ACTUAL_AIR="$(git -C launcher rev-parse HEAD)"
+          if [ "${ACTUAL_AIR}" != "${AIR_BASE_COMMIT}" ]; then
+            echo "ERROR: Air HEAD ${ACTUAL_AIR} != pinned ${AIR_BASE_COMMIT}" >&2
+            exit 1
+          fi
+          git -C launcher submodule update --init --recursive
+          cp -R launcher-overlay/. launcher/
+          python3 scripts/verify_m0_repo.py
+
+      - name: Validate sidecar manifest ABI & SHA256 + MoltenVK export support
+        run: |
+          set -euo pipefail
+          source VERSION_PINS.env
+          python3 - <<PY
+          import hashlib, json, pathlib, sys
+          m = json.loads(pathlib.Path("sidecar-dist/sidecar_manifest.json").read_text())
+          assert int(m["abi_version"]) == int("${AME_SIDECAR_ABI_VERSION}"), f"ABI mismatch: {m}"
+          for name, expected_sha in m["artifacts"].items():
+              p = pathlib.Path("sidecar-dist") / name
+              assert p.exists(), f"Missing {p}"
+              actual = hashlib.sha256(p.read_bytes()).hexdigest()
+              assert actual == expected_sha, f"SHA mismatch on {name}: {actual} != {expected_sha}"
+          mvk = pathlib.Path("launcher/Natives/resources/Frameworks/libMoltenVK.dylib").read_bytes()
+          assert b"VK_EXT_metal_objects" in mvk and b"vkExportMetalObjectsEXT" in mvk, "libMoltenVK lacks VK_EXT_metal_objects"
+          print("Sidecar manifest + MoltenVK export checks PASSED")
+          PY
+
+      - name: Select Xcode 26+
+        run: |
+          PICK=""
+          for app in $(ls -d /Applications/Xcode_26*.app /Applications/Xcode*.app 2>/dev/null | sort -V -r); do
+            v=$(basename "$app" | sed -E 's/Xcode_?([0-9]+).*/\1/')
+            if [ -n "$v" ] && [ "$v" -ge 26 ] 2>/dev/null; then PICK="$app"; break; fi
+          done
+          if [ -n "$PICK" ]; then
+            sudo xcode-select -s "$PICK/Contents/Developer"
+          fi
+          xcodebuild -version
+          SDKPATH_REAL=$(xcrun --sdk iphoneos --show-sdk-path)
+          echo "SDKPATH=$SDKPATH_REAL" >> "$GITHUB_ENV"
+          echo "DEVELOPER_DIR=$(xcode-select -p)" >> "$GITHUB_ENV"
+
+      - name: Fix Homebrew openssl and install Air build tools
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: 1
+          HOMEBREW_NO_INSTALL_CLEANUP: 1
+        run: |
+          sudo rm -f /opt/homebrew/bin/openssl || true
+          brew unlink openssl@1.1 || true
+          brew uninstall --ignore-dependencies openssl@1.1 || true
+          brew link --overwrite openssl@3 || true
+          brew install make ldid || true
+          brew install --cask temurin@8 || true
+
+      - name: Cache heavy 3rd-party builds
+        uses: actions/cache@v4
+        with:
+          path: |
+            launcher/Natives/build/mobileglues
+            launcher/Natives/build/mobileglues/3rdparty
+            launcher/Natives/build/sfpew
+            launcher/Natives/external/LTW/ltw/src/main/tinywrapper
+          key: dep3rd-${{ runner.os }}-v4-${{ hashFiles('launcher/Makefile') }}
+          restore-keys: |
+            dep3rd-${{ runner.os }}-v4-
+
+      - name: Cache JRE and game assets
+        uses: actions/cache@v4
+        with:
+          path: |
+            launcher/Natives/build/java_runtimes
+            launcher/Natives/build/assets
+          key: jre-assets-${{ runner.os }}-v4-${{ hashFiles('launcher/Makefile') }}
+          restore-keys: |
+            jre-assets-${{ runner.os }}-v4-
+
+      - name: Build launcher IPA with pinned Metal 4 sidecar
+        env:
+          IPHONEOS_DEPLOYMENT_TARGET: 14.0
+          CONFIG_CURSEFORGE_API_KEY: ${{ secrets.CONFIG_CURSEFORGE_API_KEY }}
+          TROLLSTORE_INPUT: ${{ inputs.trollstore_jit_ent }}
+        run: |
+          set -euo pipefail
+          source VERSION_PINS.env
+          export PATH=/opt/homebrew/bin:$PATH
+          rm -rf launcher/Natives/build/CMakeCache.txt launcher/Natives/build/CMakeFiles launcher/JavaApp/build
+          SIDECAR_ABS="$(pwd)/sidecar-dist"
+          pushd launcher >/dev/null
+          gmake -j$(sysctl -n hw.ncpu) dsym package PLATFORM=2 SLIMMED=0 BUILD_MOBILEGL=0 \
+            SIDECAR_DIST_DIR="${SIDECAR_ABS}" \
+            AMETHYST_AIR_BASE_COMMIT="${AIR_BASE_COMMIT}" \
+            AMETHYST_SIDECAR_RUN_ID="${{ needs.prepare-sidecar.outputs.sidecar_run_id }}" \
+            AMETHYST_SIDECAR_SHA="${{ needs.prepare-sidecar.outputs.sidecar_sha }}"
+          if [ "${TROLLSTORE_INPUT:-1}" = "1" ]; then
+            gmake -j$(sysctl -n hw.ncpu) dsym package PLATFORM=2 SLIMMED=0 BUILD_MOBILEGL=0 TROLLSTORE_JIT_ENT=1 \
+              SIDECAR_DIST_DIR="${SIDECAR_ABS}" \
+              AMETHYST_AIR_BASE_COMMIT="${AIR_BASE_COMMIT}" \
+              AMETHYST_SIDECAR_RUN_ID="${{ needs.prepare-sidecar.outputs.sidecar_run_id }}" \
+              AMETHYST_SIDECAR_SHA="${{ needs.prepare-sidecar.outputs.sidecar_sha }}"
+          fi
+          popd >/dev/null
+
+      - name: Verify IPA bundle binaries, minos isolation, and Info.plist provenance
+        run: |
+          set -euo pipefail
+          APP="launcher/artifacts/Payload/AngelAuraAmethyst.app"
+          vtool -show-build "${APP}/AngelAuraAmethyst" | grep -q "minos 14.0"
+          vtool -show-build "${APP}/Frameworks/libamethyst_vulkan_shim.dylib" | grep -q "minos 14.0"
+          vtool -show-build "${APP}/Frameworks/libamethyst_metal4_rt.dylib" | grep -q "minos 26.0"
+
+          test -f "${APP}/Frameworks/m0_marker.metallib"
+          test -f "${APP}/Frameworks/sidecar_manifest.json"
+
+          if nm -u "${APP}/AngelAuraAmethyst" | grep -q "MTL4"; then
+            echo "ERROR: AngelAuraAmethyst main binary leaked MTL4 symbol!" >&2
+            exit 1
+          fi
+          if nm -u "${APP}/Frameworks/libamethyst_vulkan_shim.dylib" | grep -q "MTL4"; then
+            echo "ERROR: libamethyst_vulkan_shim.dylib leaked MTL4 symbol!" >&2
+            exit 1
+          fi
+
+          plutil -p "${APP}/Info.plist" | grep -E "AmethystAirBaseCommit|AmethystSidecarRunId|AmethystSidecarSha"
+
+      - name: Upload IPA & TrollStore TIPA & dSYM
+        uses: actions/upload-artifact@v4
+        with:
+          name: amethyst-metal4-ipa-${{ github.sha }}
+          path: |
+            launcher/artifacts/*.ipa
+            launcher/artifacts/*.tipa
+            launcher/artifacts/AngelAuraAmethyst.dSYM
+          if-no-files-found: warn

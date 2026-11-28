@@ -1,0 +1,93 @@
+name: metal4-sidecar
+
+on:
+  push:
+    paths:
+      - 'metal4-sidecar/**'
+      - 'VERSION_PINS.env'
+      - '.github/workflows/metal4-sidecar.yml'
+  pull_request:
+    paths:
+      - 'metal4-sidecar/**'
+      - 'VERSION_PINS.env'
+      - '.github/workflows/metal4-sidecar.yml'
+  workflow_dispatch:
+
+jobs:
+  build-sidecar:
+    runs-on: macos-26
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Select Xcode 26+
+        run: |
+          PICK=""
+          for app in $(ls -d /Applications/Xcode_26*.app /Applications/Xcode*.app 2>/dev/null | sort -V -r); do
+            v=$(basename "$app" | sed -E 's/Xcode_?([0-9]+).*/\1/')
+            if [ -n "$v" ] && [ "$v" -ge 26 ] 2>/dev/null; then PICK="$app"; break; fi
+          done
+          if [ -n "$PICK" ]; then
+            sudo xcode-select -s "$PICK/Contents/Developer"
+          fi
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+
+      - name: Build Metal 4 Sidecar and Vulkan Shim
+        env:
+          SIDECAR_COMMIT: ${{ github.sha }}
+        run: |
+          chmod +x metal4-sidecar/build_ios.sh
+          ./metal4-sidecar/build_ios.sh metal4-sidecar/dist
+
+      - name: Strict Mach-O minos and symbol whitelist checks
+        run: |
+          set -euo pipefail
+          source VERSION_PINS.env
+          DIST="metal4-sidecar/dist"
+
+          vtool -show-build "${DIST}/libamethyst_vulkan_shim.dylib" | grep -q "minos 14.0"
+          vtool -show-build "${DIST}/libamethyst_metal4_rt.dylib" | grep -q "minos 26.0"
+
+          # Verify exported symbol whitelist parity
+          python3 - <<'PY'
+          import pathlib, subprocess, sys
+          def exported_syms(dylib):
+              out = subprocess.check_output(["nm", "-gUj", dylib], text=True).splitlines()
+              return {s.strip() for s in out if s.strip()}
+
+          checks = [
+              ("metal4-sidecar/dist/libamethyst_vulkan_shim.dylib", "metal4-sidecar/exports/vulkan_shim.exports"),
+              ("metal4-sidecar/dist/libamethyst_metal4_rt.dylib", "metal4-sidecar/exports/metal4_rt.exports"),
+          ]
+          for dylib, exp_path in checks:
+              actual = exported_syms(dylib)
+              expected = {line.strip() for line in pathlib.Path(exp_path).read_text().splitlines() if line.strip() and not line.startswith("#")}
+              extra = actual - expected
+              missing = expected - actual
+              if extra or missing:
+                  print(f"Whitelist mismatch on {dylib}: extra={extra}, missing={missing}", file=sys.stderr)
+                  sys.exit(1)
+              print(f"Whitelist OK for {dylib} ({len(actual)} symbols)")
+          PY
+
+          # Ensure zero MTL4 symbols leak into minos 14.0 shim
+          if nm -u "${DIST}/libamethyst_vulkan_shim.dylib" | grep -q "MTL4"; then
+            echo "ERROR: MTL4 reference found in vulkan_shim!" >&2
+            exit 1
+          fi
+
+          # Verify manifest ABI version
+          python3 -c '
+          import json, sys
+          m = json.load(open("metal4-sidecar/dist/sidecar_manifest.json"))
+          assert m["abi_version"] == 1, m
+          print("Manifest OK:", m)
+          '
+
+      - name: Upload versioned sidecar artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: sidecar-${{ github.sha }}-abi1
+          path: metal4-sidecar/dist/*
+          if-no-files-found: error

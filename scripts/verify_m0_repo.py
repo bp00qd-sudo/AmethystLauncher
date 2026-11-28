@@ -31,9 +31,33 @@ def main():
         "codex/implementation_plan_v3_review.md preserved intact",
     )
 
-    # 2. ABI parity across C header, host ABI header, and Java SidecarAbi.java
+    # 2. Launcher overlay & ABI parity across C header, host ABI header, and Java SidecarAbi.java
+    overlay_files = [
+        "Natives/ctxbridges/metal4_host_abi.h",
+        "Natives/ctxbridges/metal4_host_bridge.m",
+        "Natives/utils.h",
+        "Natives/utils.m",
+        "Natives/SceneDelegate.m",
+        "Natives/GameSurfaceView.m",
+        "Natives/ctxbridges/vk_bridge.m",
+        "Natives/egl_bridge.m",
+        "Natives/JavaLauncher.m",
+        "JavaApp/src/launcher/net/kdt/pojavlaunch/PojavLauncher.java",
+        "Natives/CMakeLists.txt",
+        "Makefile",
+    ]
+    launcher_present = (ROOT / "launcher").exists()
+    for rel in overlay_files:
+        ov = ROOT / "launcher-overlay" / rel
+        check(ov.exists(), f"Overlay file exists: launcher-overlay/{rel}")
+        if launcher_present and ov.exists():
+            ln = ROOT / "launcher" / rel
+            check(ln.exists() and ov.read_bytes() == ln.read_bytes(), f"Overlay matches launcher/{rel}")
+
+    launcher_root = ROOT / ("launcher" if launcher_present else "launcher-overlay")
+
     abi_h = (ROOT / "metal4-sidecar" / "include" / "amethyst_sidecar_abi.h").read_text(encoding="utf-8")
-    host_h = (ROOT / "launcher" / "Natives" / "ctxbridges" / "metal4_host_abi.h").read_text(encoding="utf-8")
+    host_h = (launcher_root / "Natives" / "ctxbridges" / "metal4_host_abi.h").read_text(encoding="utf-8")
     java_abi = (
         ROOT / "mc-sidecar-mod-26.3" / "src" / "main" / "java" / "dev" / "amethyst" / "rt" / "SidecarAbi.java"
     ).read_text(encoding="utf-8")
@@ -51,16 +75,18 @@ def main():
     )
 
     # 3. Host minos 14.0 & Vulkan shim isolation (ZERO MTL4 symbols)
-    for rel in [
-        "launcher/Natives/ctxbridges/metal4_host_abi.h",
-        "launcher/Natives/ctxbridges/metal4_host_bridge.m",
-        "launcher/Natives/ctxbridges/vk_bridge.m",
-        "launcher/Natives/egl_bridge.m",
-        "launcher/Natives/JavaLauncher.m",
-        "launcher/Natives/GameSurfaceView.m",
-        "metal4-sidecar/src/vulkan_shim.mm",
-    ]:
-        txt = (ROOT / rel).read_text(encoding="utf-8")
+    host_rels = [
+        ("launcher_rel", "Natives/ctxbridges/metal4_host_abi.h"),
+        ("launcher_rel", "Natives/ctxbridges/metal4_host_bridge.m"),
+        ("launcher_rel", "Natives/ctxbridges/vk_bridge.m"),
+        ("launcher_rel", "Natives/egl_bridge.m"),
+        ("launcher_rel", "Natives/JavaLauncher.m"),
+        ("launcher_rel", "Natives/GameSurfaceView.m"),
+        ("root_rel", "metal4-sidecar/src/vulkan_shim.mm"),
+    ]
+    for kind, rel in host_rels:
+        path = (launcher_root / rel) if kind == "launcher_rel" else (ROOT / rel)
+        txt = path.read_text(encoding="utf-8")
         # Ignore comments mentioning MTL4 by checking actual ObjC/Metal identifiers (MTL4[A-Z])
         hits = [
             f"L{i}: {line.strip()}"
@@ -103,22 +129,23 @@ def main():
 
     # 5. Launcher wiring invariants
     pojav_java = (
-        ROOT / "launcher" / "JavaApp" / "src" / "launcher" / "net" / "kdt" / "pojavlaunch" / "PojavLauncher.java"
+        launcher_root / "JavaApp" / "src" / "launcher" / "net" / "kdt" / "pojavlaunch" / "PojavLauncher.java"
     ).read_text(encoding="utf-8")
     check("AMETHYST_VULKAN_LIBNAME" in pojav_java, "PojavLauncher.java honors AMETHYST_VULKAN_LIBNAME")
 
-    java_launcher_m = (ROOT / "launcher" / "Natives" / "JavaLauncher.m").read_text(encoding="utf-8")
+    java_launcher_m = (launcher_root / "Natives" / "JavaLauncher.m").read_text(encoding="utf-8")
     check("AMETHYST_ENABLE_FFM_NATIVE_ACCESS" in java_launcher_m, "JavaLauncher.m gates --enable-native-access=ALL-UNNAMED")
     check("-Damethyst.m0.report.path" in java_launcher_m, "JavaLauncher.m passes -Damethyst.m0.report.path")
     check("AMETHYST_VULKAN_PTR" in java_launcher_m, "JavaLauncher.m exports AMETHYST_VULKAN_PTR")
 
-    makefile = (ROOT / "launcher" / "Makefile").read_text(encoding="utf-8")
+    makefile = (launcher_root / "Makefile").read_text(encoding="utf-8")
     check("*/libamethyst_metal4_rt.dylib)" in makefile, "Makefile exempts libamethyst_metal4_rt.dylib in METHOD_CHANGE_PLAT")
     check("SIDECAR_DIST_DIR" in makefile, "Makefile bundles SIDECAR_DIST_DIR into Frameworks")
 
-    mvk_bin = (ROOT / "launcher" / "Natives" / "resources" / "Frameworks" / "libMoltenVK.dylib").read_bytes()
-    check(b"VK_EXT_metal_objects" in mvk_bin and b"vkExportMetalObjectsEXT" in mvk_bin,
-          "Bundled libMoltenVK.dylib exports VK_EXT_metal_objects")
+    if launcher_present:
+        mvk_bin = (ROOT / "launcher" / "Natives" / "resources" / "Frameworks" / "libMoltenVK.dylib").read_bytes()
+        check(b"VK_EXT_metal_objects" in mvk_bin and b"vkExportMetalObjectsEXT" in mvk_bin,
+              "Bundled libMoltenVK.dylib exports VK_EXT_metal_objects")
 
     # 6. JSON & Workflow validation
     for jrel in [

@@ -1,4 +1,5 @@
 # Build & CI artifacts
+/launcher/
 artifacts/
 build/
 depends/
