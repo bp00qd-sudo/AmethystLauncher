@@ -1,4 +1,5 @@
 #import "metal4_host_abi.h"
+#import "../LauncherPreferences.h"
 #import "../utils.h"
 #import <UIKit/UIKit.h>
 #import <QuartzCore/QuartzCore.h>
