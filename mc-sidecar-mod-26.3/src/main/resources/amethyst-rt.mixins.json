@@ -1,0 +1,13 @@
+{
+  "required": false,
+  "minVersion": "0.8",
+  "package": "dev.amethyst.rt.mixin",
+  "compatibilityLevel": "JAVA_25",
+  "client": [
+    "GameRendererM0Mixin",
+    "SectionUploadM0Mixin"
+  ],
+  "injectors": {
+    "defaultRequire": 0
+  }
+}

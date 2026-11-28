@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "id": "amethyst-rt",
+  "version": "${version}",
+  "name": "Amethyst Metal 4 Sidecar",
+  "description": "M0 spike bridge between Minecraft 26.3 Vulkan backend and Apple Metal 4 native sidecar.",
+  "authors": ["AmethystLauncher"],
+  "license": "MIT",
+  "environment": "client",
+  "entrypoints": {
+    "client": [
+      "dev.amethyst.rt.AmethystRtClientMod"
+    ]
+  },
+  "mixins": [
+    "amethyst-rt.mixins.json"
+  ],
+  "depends": {
+    "fabricloader": ">=0.19.5",
+    "minecraft": "26.3",
+    "java": ">=25"
+  }
+}

@@ -1,0 +1,28 @@
+# Build & CI artifacts
+artifacts/
+build/
+depends/
+dist/
+*.ipa
+*.tipa
+*.dSYM/
+*.metallib
+*.dylib
+*.o
+*.a
+
+# Gradle / Java
+mc-sidecar-mod-26.3/.gradle/
+mc-sidecar-mod-26.3/build/
+launcher/JavaApp/build/
+launcher/Natives/build/
+launcher/Natives/config.h
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+__pycache__/
+*.pyc
+.vscode/
+.idea/
+*.iml
