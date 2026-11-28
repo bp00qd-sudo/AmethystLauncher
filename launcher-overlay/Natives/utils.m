@@ -6,6 +6,7 @@
 #include <mach/mach.h>
 #include <math.h>
 #include <os/lock.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
