@@ -143,10 +143,10 @@ jobs:
           HOMEBREW_NO_AUTO_UPDATE: 1
           HOMEBREW_NO_INSTALL_CLEANUP: 1
         run: |
-          sudo rm -f /opt/homebrew/bin/openssl || true
-          brew unlink openssl@1.1 || true
-          brew uninstall --ignore-dependencies openssl@1.1 || true
-          brew link --overwrite openssl@3 || true
+          sudo rm -f /opt/homebrew/bin/openssl 2>/dev/null || true
+          brew unlink openssl@1.1 2>/dev/null || true
+          brew uninstall --ignore-dependencies openssl@1.1 2>/dev/null || true
+          brew link --overwrite openssl@3 2>/dev/null || true
           brew install make ldid || true
           brew install --cask temurin@8 || true
 
@@ -202,12 +202,19 @@ jobs:
         run: |
           set -euo pipefail
           APP="launcher/artifacts/Payload/AngelAuraAmethyst.app"
-          vtool -show-build "${APP}/AngelAuraAmethyst" | grep -q "minos 14.0"
-          vtool -show-build "${APP}/Frameworks/libamethyst_vulkan_shim.dylib" | grep -q "minos 14.0"
-          vtool -show-build "${APP}/Frameworks/libamethyst_metal4_rt.dylib" | grep -q "minos 26.0"
+          echo "=== AngelAuraAmethyst ==="
+          vtool -show-build "${APP}/AngelAuraAmethyst" | tee /tmp/vtool_app.txt
+          grep -q "minos 14.0" /tmp/vtool_app.txt
+          echo "=== libamethyst_vulkan_shim.dylib ==="
+          vtool -show-build "${APP}/Frameworks/libamethyst_vulkan_shim.dylib" | tee /tmp/vtool_shim.txt
+          grep -q "minos 14.0" /tmp/vtool_shim.txt
+          echo "=== libamethyst_metal4_rt.dylib ==="
+          vtool -show-build "${APP}/Frameworks/libamethyst_metal4_rt.dylib" | tee /tmp/vtool_rt.txt
+          grep -q "minos 26.0" /tmp/vtool_rt.txt
 
           test -f "${APP}/Frameworks/m0_marker.metallib"
           test -f "${APP}/Frameworks/sidecar_manifest.json"
+          cat "${APP}/Frameworks/sidecar_manifest.json"
 
           if nm -u "${APP}/AngelAuraAmethyst" | grep -q "MTL4"; then
             echo "ERROR: AngelAuraAmethyst main binary leaked MTL4 symbol!" >&2
@@ -218,6 +225,7 @@ jobs:
             exit 1
           fi
 
+          echo "=== Info.plist provenance ==="
           plutil -p "${APP}/Info.plist" | grep -E "AmethystAirBaseCommit|AmethystSidecarRunId|AmethystSidecarSha"
 
       - name: Upload IPA & TrollStore TIPA & dSYM

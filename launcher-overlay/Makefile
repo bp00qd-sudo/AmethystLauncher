@@ -201,16 +201,16 @@ METHOD_DIRCHECK   = \
 # TODO: Change Info.plist for visionOS 1.0
 METHOD_CHANGE_PLAT = \
 	if [ '$(1)' != '11' ] && [ '$(1)' != '12' ]; then \
-		case '$(2)' in \
+		case "$(2)" in \
 			*/libamethyst_metal4_rt.dylib) \
 				echo '[Amethyst] keeping minos 26.0 on $(2)'; \
-				ldid -S -M $(2); ;; \
+				ldid -S -M "$(2)"; ;; \
 			*) \
-				vtool -arch arm64 -set-build-version $(1) 14.0 26.2 -replace -output $(2) $(2); \
-				ldid -S -M $(2); ;; \
+				vtool -arch arm64 -set-build-version $(1) 14.0 26.2 -replace -output "$(2)" "$(2)"; \
+				ldid -S -M "$(2)"; ;; \
 		esac; \
 	else \
-		vtool -arch arm64 -set-build-version $(1) 1.0 1.0 -replace -output $(2) $(2); \
+		vtool -arch arm64 -set-build-version $(1) 1.0 1.0 -replace -output "$(2)" "$(2)"; \
 	fi \
 	
 # Function to package the application
