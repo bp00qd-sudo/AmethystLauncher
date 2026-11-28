@@ -201,7 +201,6 @@ bool ensure_mtl4_runtime() {
     MTL4CounterHeapDescriptor *hd = [MTL4CounterHeapDescriptor new];
     hd.type = MTL4CounterHeapTypeTimestamp;
     hd.count = 8;
-    hd.label = @"AmeM0TimestampHeap";
     g_ts_heap = [g_device newCounterHeapWithDescriptor:hd error:&err];
 
     MTL4ArgumentTableDescriptor *atd = [MTL4ArgumentTableDescriptor new];
