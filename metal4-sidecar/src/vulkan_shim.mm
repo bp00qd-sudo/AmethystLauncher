@@ -13,6 +13,15 @@
 
 #define EXPORT __attribute__((visibility("default")))
 
+extern "C" {
+PFN_vkVoidFunction VKAPI_CALL vkGetInstanceProcAddr(VkInstance instance, const char *pName);
+PFN_vkVoidFunction VKAPI_CALL vkGetDeviceProcAddr(VkDevice device, const char *pName);
+VkResult VKAPI_CALL vkCreateInstance(
+    const VkInstanceCreateInfo *pCreateInfo,
+    const VkAllocationCallbacks *pAllocator,
+    VkInstance *pInstance);
+}
+
 namespace {
 
 typedef PFN_vkVoidFunction (*PFN_vkGetInstanceProcAddr_t)(VkInstance, const char*);
@@ -120,7 +129,7 @@ std::unordered_map<uint64_t, SwapchainState> g_swapchains;
 uint64_t g_last_color_image = 0;
 uint64_t g_active_swapchain = 0;
 uint64_t g_latest_sidecar_frame_id = 0;
-AmeVkShimStats g_stats = { AME_SIDECAR_ABI_VERSION };
+AmeVkShimStats g_stats{};
 
 id<MTLSharedEvent> g_shim_sync_event = nil;
 uint64_t g_shim_sync_counter = 0;
@@ -843,6 +852,7 @@ EXPORT bool ame_vk_shim_lookup_semaphore(uint64_t vk_semaphore, AmeVkShimSemapho
 EXPORT bool ame_vk_shim_get_stats(AmeVkShimStats *out_stats) {
     if (!out_stats) return false;
     pthread_mutex_lock(&g_state_lock);
+    g_stats.abi_version = AME_SIDECAR_ABI_VERSION;
     *out_stats = g_stats;
     pthread_mutex_unlock(&g_state_lock);
     return true;
