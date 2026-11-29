@@ -73,6 +73,7 @@ static NSString * const kShaderCardCellIdentifier = @"ShaderCardCell";
 @property (nonatomic, strong) NSMutableArray<ShaderItem *> *localShaders;
 @property (nonatomic, strong) NSMutableArray<ShaderItem *> *filteredLocalShaders;
 @property (nonatomic, copy) NSString *nativeCapabilityStatus;
+@property (nonatomic, assign) BOOL importingPacks;
 - (void)shaderLibraryDidChange:(NSNotification *)notification;
 - (BOOL)hasDeletableShader;
 
@@ -306,16 +307,23 @@ static NSString * const kShaderCardCellIdentifier = @"ShaderCardCell";
 }
 
 - (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
-- (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
-    [self importPackURLs:urls errors:@[]];
+    [self importPackURLs:urls errors:@[] fromDrop:NO];
 }
 
-- (void)importPackURLs:(NSArray<NSURL *> *)urls errors:(NSArray<NSString *> *)providerErrors {
+- (void)setImportingPacks:(BOOL)importingPacks {
+    _importingPacks = importingPacks;
+    self.importButton.enabled = !importingPacks;
+}
+
+- (void)importPackURLs:(NSArray<NSURL *> *)urls errors:(NSArray<NSString *> *)providerErrors fromDrop:(BOOL)fromDrop {
     NSDictionary *profile = self.profileName.length ? PLProfiles.current.profiles[self.profileName] : nil;
     NSString *gameDirectory = amePCLVersionGameDirAbsolute(profile ?: PLProfiles.current.selectedProfile, nil);
-    self.importButton.enabled = NO;
+    self.importingPacks = YES;
     AMEImportShaderPacks(urls, gameDirectory, ^(NSUInteger imported, NSArray<NSString *> *errors) {
-        self.importButton.enabled = YES;
+        if (fromDrop) {
+            for (NSURL *url in urls) [NSFileManager.defaultManager removeItemAtURL:url.URLByDeletingLastPathComponent error:nil];
+        }
+        self.importingPacks = NO;
         AMEShowShaderPackImportResult(self, imported, [providerErrors arrayByAddingObjectsFromArray:errors]);
     });
 }
@@ -328,6 +336,7 @@ static NSString * const kShaderCardCellIdentifier = @"ShaderCardCell";
 }
 
 - (BOOL)dropInteraction:(UIDropInteraction *)interaction canHandleSession:(id<UIDropSession>)session {
+    if (self.importingPacks) return NO;
     for (UIDragItem *item in session.items) {
         if ([self shaderTypeForProvider:item.itemProvider]) return YES;
     }
@@ -335,10 +344,12 @@ static NSString * const kShaderCardCellIdentifier = @"ShaderCardCell";
 }
 
 - (UIDropProposal *)dropInteraction:(UIDropInteraction *)interaction sessionDidUpdate:(id<UIDropSession>)session {
-    return [[UIDropProposal alloc] initWithDropOperation:UIDropOperationCopy];
+    return [[UIDropProposal alloc] initWithDropOperation:self.importingPacks ? UIDropOperationCancel : UIDropOperationCopy];
 }
 
 - (void)dropInteraction:(UIDropInteraction *)interaction performDrop:(id<UIDropSession>)session {
+    if (self.importingPacks) return;
+    self.importingPacks = YES;
     dispatch_group_t pending = dispatch_group_create();
     NSMutableArray<NSURL *> *files = [NSMutableArray array];
     NSMutableArray<NSString *> *errors = [NSMutableArray array];
@@ -372,7 +383,7 @@ static NSString * const kShaderCardCellIdentifier = @"ShaderCardCell";
         }];
     }
     dispatch_group_notify(pending, dispatch_get_main_queue(), ^{
-        [self importPackURLs:files errors:errors];
+        [self importPackURLs:files errors:errors fromDrop:YES];
     });
 }
 
