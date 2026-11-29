@@ -22,6 +22,29 @@ xcrun -sdk iphoneos metal -std=metal4.0 -O2 -mios-version-min=26.0 \
 xcrun -sdk iphoneos metallib "${OUT_DIR}/m0_marker.air" -o "${OUT_DIR}/m0_marker.metallib"
 rm -f "${OUT_DIR}/m0_marker.air"
 
+PACK_DIR="${SCRIPT_DIR}/packs/amethyst.sun-shadow"
+PACK_NAME="amethyst.sun-shadow.metal4pack"
+PACK_TMP="$(mktemp -d)"
+trap 'rm -rf -- "$PACK_TMP"' EXIT
+xcrun -sdk iphoneos metal -std=metal4.0 -O2 -fno-fast-math -mios-version-min=26.0 \
+    -c "${PACK_DIR}/lighting.metal" -o "${PACK_TMP}/lighting.air"
+xcrun -sdk iphoneos metallib "${PACK_TMP}/lighting.air" -o "${PACK_TMP}/lighting.metallib"
+cp "${PACK_DIR}/pipeline.json" "${PACK_DIR}/lighting.metal" "${PACK_TMP}/"
+# Normalize ZIP entry timestamps, mode and order so the pack has a stable content hash.
+python3 - "$PACK_TMP" "${OUT_DIR}/${PACK_NAME}" <<'PY'
+import pathlib
+import sys
+import zipfile
+
+source, output = map(pathlib.Path, sys.argv[1:])
+with zipfile.ZipFile(output, "w") as archive:
+    for name in ("pipeline.json", "lighting.metal", "lighting.metallib"):
+        member = zipfile.ZipInfo(name)
+        member.create_system = 3
+        member.external_attr = 0o100644 << 16
+        archive.writestr(member, (source / name).read_bytes(), compress_type=zipfile.ZIP_DEFLATED)
+PY
+
 # 2. Build libamethyst_vulkan_shim.dylib (minos 14.0, ZERO MTL4 symbols)
 clang++ -dynamiclib -arch arm64 -isysroot "${SDK_PATH}" \
     -miphoneos-version-min=14.0 \
@@ -67,6 +90,7 @@ fi
 SHIM_SHA256="$(shasum -a 256 "${OUT_DIR}/libamethyst_vulkan_shim.dylib" | awk '{print $1}')"
 RT_SHA256="$(shasum -a 256 "${OUT_DIR}/libamethyst_metal4_rt.dylib" | awk '{print $1}')"
 LIB_SHA256="$(shasum -a 256 "${OUT_DIR}/m0_marker.metallib" | awk '{print $1}')"
+PACK_SHA256="$(shasum -a 256 "${OUT_DIR}/${PACK_NAME}" | awk '{print $1}')"
 
 cat > "${OUT_DIR}/sidecar_manifest.json" <<EOF
 {
@@ -77,7 +101,8 @@ cat > "${OUT_DIR}/sidecar_manifest.json" <<EOF
   "artifacts": {
     "libamethyst_vulkan_shim.dylib": "${SHIM_SHA256}",
     "libamethyst_metal4_rt.dylib": "${RT_SHA256}",
-    "m0_marker.metallib": "${LIB_SHA256}"
+    "m0_marker.metallib": "${LIB_SHA256}",
+    "${PACK_NAME}": "${PACK_SHA256}"
   }
 }
 EOF

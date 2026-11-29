@@ -4,11 +4,15 @@ on:
   push:
     paths:
       - 'metal4-sidecar/**'
+      - 'scripts/m0a_baseline.py'
+      - 'scripts/select_xcode_26_2.sh'
       - 'VERSION_PINS.env'
       - '.github/workflows/metal4-sidecar.yml'
   pull_request:
     paths:
       - 'metal4-sidecar/**'
+      - 'scripts/m0a_baseline.py'
+      - 'scripts/select_xcode_26_2.sh'
       - 'VERSION_PINS.env'
       - '.github/workflows/metal4-sidecar.yml'
   workflow_dispatch:
@@ -20,18 +24,8 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Select Xcode 26+
-        run: |
-          PICK=""
-          for app in $(ls -d /Applications/Xcode_26*.app /Applications/Xcode*.app 2>/dev/null | sort -V -r); do
-            v=$(basename "$app" | sed -E 's/Xcode_?([0-9]+).*/\1/')
-            if [ -n "$v" ] && [ "$v" -ge 26 ] 2>/dev/null; then PICK="$app"; break; fi
-          done
-          if [ -n "$PICK" ]; then
-            sudo xcode-select -s "$PICK/Contents/Developer"
-          fi
-          xcodebuild -version
-          xcrun --sdk iphoneos --show-sdk-version
+      - name: Select Xcode 26.2
+        run: bash scripts/select_xcode_26_2.sh
 
       - name: Build Metal 4 Sidecar and Vulkan Shim
         env:
@@ -90,4 +84,16 @@ jobs:
         with:
           name: sidecar-${{ github.sha }}-abi1
           path: metal4-sidecar/dist/*
+          if-no-files-found: error
+
+      - name: Build M0a iPhone probe
+        run: |
+          python3 scripts/m0a_baseline.py --download "$RUNNER_TEMP/m0a" --only moltenvk
+          bash metal4-sidecar/m0a/build_ios.sh artifacts/m0a "$RUNNER_TEMP/m0a/MoltenVK-ios.tar"
+
+      - name: Upload M0a iPhone probe
+        uses: actions/upload-artifact@v4
+        with:
+          name: amethyst-m0a-unsigned-${{ github.sha }}
+          path: artifacts/m0a/AmethystM0a-unsigned.ipa
           if-no-files-found: error

@@ -11,7 +11,7 @@ public final class SidecarJniBridge implements SidecarBridge {
         try {
             System.loadLibrary("amethyst_metal4_rt");
             ok = true;
-        } catch (UnsatisfiedLinkError | SecurityException ignored) {
+        } catch (UnsatisfiedLinkError | SecurityException | IllegalCallerException ignored) {
             ok = false;
         }
         LOADED = ok;

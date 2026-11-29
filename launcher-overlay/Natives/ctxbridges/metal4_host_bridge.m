@@ -41,16 +41,24 @@ static bool ame_m0_is_disabled_by_env(void) {
 }
 
 const char *ame_resolve_vulkan_lib_name(void) {
+    const char *driver = RENDERER_NAME_VULKAN;
+    if (@available(iOS 26.0, *)) {
+        NSString *pinnedDriver = [NSBundle.mainBundle.privateFrameworksPath stringByAppendingPathComponent:@"libMoltenVK_142.dylib"];
+        if ([NSFileManager.defaultManager fileExistsAtPath:pinnedDriver]) {
+            driver = "libMoltenVK_142.dylib";
+        }
+    }
+    const char *enableShim = getenv("AMETHYST_ENABLE_M0_VK_SHIM");
     const char *disableShim = getenv("AMETHYST_DISABLE_VK_SHIM");
-    if (disableShim && disableShim[0] == '1') {
-        return RENDERER_NAME_VULKAN;
+    if (!enableShim || strcmp(enableShim, "1") != 0 || (disableShim && disableShim[0] == '1')) {
+        return driver;
     }
     NSString *shimPath = [NSBundle.mainBundle.bundlePath
         stringByAppendingPathComponent:@"Frameworks/libamethyst_vulkan_shim.dylib"];
     if ([[NSFileManager defaultManager] fileExistsAtPath:shimPath]) {
         return RENDERER_NAME_VULKAN_SHIM;
     }
-    return RENDERER_NAME_VULKAN;
+    return driver;
 }
 
 void ame_m0_host_install_observers(void) {

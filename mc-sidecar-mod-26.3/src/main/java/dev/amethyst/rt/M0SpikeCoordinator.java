@@ -1,15 +1,17 @@
 package dev.amethyst.rt;
 
+import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.renderpearl.api.device.DeviceInfo;
+import com.mojang.renderpearl.api.device.GpuDevice;
+import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.SharedConstants;
+import net.minecraft.client.Minecraft;
+import org.lwjgl.Version;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.lang.reflect.Field;
-import java.lang.reflect.Method;
 import java.nio.file.Path;
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Coordinates M0 sidecar verification inside the MC 26.3 client lifecycle.
@@ -18,17 +20,12 @@ public final class M0SpikeCoordinator {
     private static final Logger LOGGER = LoggerFactory.getLogger("amethyst-rt");
     private static final M0SpikeCoordinator INSTANCE = new M0SpikeCoordinator();
     private static final int BENCH_ITERS = 10_000;
+    private static final long NOOP_XOR = 0x9E3779B97F4A7C15L;
 
     private final SidecarJniBridge jniBridge = new SidecarJniBridge();
     private final SidecarFfmBridge ffmBridge = new SidecarFfmBridge();
-    private final AtomicBoolean initialized = new AtomicBoolean(false);
-    private final AtomicLong frameCounter = new AtomicLong(0);
-    private final AtomicLong sectionSyncCounter = new AtomicLong(0);
-    private final Map<SidecarAbi.ActiveTlasTracker.SectionKey, Integer> meshVersions = new ConcurrentHashMap<>();
-    private final SidecarAbi.ActiveTlasTracker tlasTracker = new SidecarAbi.ActiveTlasTracker();
-
-    private volatile boolean active = false;
-    private volatile String reportPath;
+    private final AtomicBoolean initialized = new AtomicBoolean();
+    private boolean reportedWorldRender;
 
     private M0SpikeCoordinator() {}
 
@@ -36,33 +33,33 @@ public final class M0SpikeCoordinator {
         return INSTANCE;
     }
 
-    public SidecarAbi.ActiveTlasTracker getTlasTracker() {
-        return tlasTracker;
-    }
-
     public void initialize() {
         if (!initialized.compareAndSet(false, true)) return;
 
-        reportPath = System.getProperty(
+        String reportPath = System.getProperty(
             "amethyst.m0.report.path",
             Path.of("amethyst_m0_report.json").toAbsolutePath().toString()
         );
 
         SidecarBridge primary = jniBridge.isAvailable() ? jniBridge : null;
         if (primary == null) {
-            LOGGER.info("[AmethystRT] Native sidecar unavailable (desktop or non-iOS26 host); M0 spike inactive.");
+            LOGGER.info("[AmethystM0a] Native sidecar unavailable");
             return;
         }
 
-        SidecarAbi.ProbeResult probe = primary.probe();
-        primary.initHost(0, 0, 0.0f, Runtime.getRuntime().maxMemory());
-        runBridgeBenchmark(jniBridge);
-        if (ffmBridge.isAvailable()) {
-            runBridgeBenchmark(ffmBridge);
+        SidecarAbi.ProbeResult probe;
+        try {
+            probe = primary.probe();
+            primary.initHost(0, 0, 0.0f, Runtime.getRuntime().maxMemory());
+            runBridgeBenchmark(jniBridge);
+            if (ffmBridge.isAvailable()) {
+                runBridgeBenchmark(ffmBridge);
+            }
+            primary.flushReport(reportPath);
+        } catch (LinkageError error) {
+            LOGGER.warn("[AmethystM0a] Native sidecar ABI unavailable", error);
+            return;
         }
-
-        active = (probe != null && probe.supportsMetal4());
-        primary.flushReport(reportPath);
 
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
             try {
@@ -71,78 +68,45 @@ public final class M0SpikeCoordinator {
             }
         }, "amethyst-m0-report-flush"));
 
-        LOGGER.info("[AmethystRT] M0 initialized (active={}, tier={}, mvk={}, report={})",
-            active, probe != null ? probe.tier() : -1,
+        LOGGER.info("[AmethystM0a] Native capability query (metal4={}, tier={}, mvk={}, report={})",
+            probe != null && probe.supportsMetal4(), probe != null ? probe.tier() : -1,
             probe != null ? probe.moltenVkVersion() : "unknown", reportPath);
     }
 
     private void runBridgeBenchmark(SidecarBridge bridge) {
         long sink = 0x12345678L;
+        boolean ok = true;
         long t0 = System.nanoTime();
         for (int i = 0; i < BENCH_ITERS; i++) {
-            sink ^= bridge.benchNoop(sink + i);
+            long input = sink + i;
+            long result = bridge.benchNoop(input);
+            ok &= result == (input ^ NOOP_XOR);
+            sink ^= result;
         }
         long elapsed = System.nanoTime() - t0;
-        boolean ok = (sink != 0L || elapsed >= 0L);
         jniBridge.recordBridgeBench(bridge.name(), BENCH_ITERS, elapsed, ok);
+        LOGGER.info("[AmethystM0a] Native ABI no-op (bridge={}, iterations={}, passed={})", bridge.name(), BENCH_ITERS, ok);
     }
 
     public void onWorldRenderEnd() {
-        if (!active) return;
-        long fid = frameCounter.incrementAndGet();
-        jniBridge.onWorldEnd(fid);
-        if ((fid % 120L) == 1L) {
-            jniBridge.flushReport(reportPath);
-        }
-    }
+        if (reportedWorldRender || Minecraft.getInstance().level == null) return;
+        GpuDevice device = RenderSystem.tryGetDevice();
+        if (device == null) return;
 
-    public void onSectionUploadReflective(int sx, int sy, int sz, Object vertexBuf, long vOff, long vSize,
-                                          Object indexBuf, long iOff, long iSize) {
-        if (!active) return;
-        long vHandle = extractVkHandle(vertexBuf);
-        if (vHandle == 0L || vSize <= 0L) return;
-        long iHandle = extractVkHandle(indexBuf);
-        SidecarAbi.ActiveTlasTracker.SectionKey key = new SidecarAbi.ActiveTlasTracker.SectionKey(sx, sy, sz);
-        int meshVer = meshVersions.merge(key, 1, Integer::sum);
-        long syncVal = sectionSyncCounter.incrementAndGet();
-        SidecarAbi.SectionUploadDesc desc = new SidecarAbi.SectionUploadDesc(
-            sx, sy, sz, meshVer,
-            vHandle, Math.max(0L, vOff), vSize,
-            iHandle, Math.max(0L, iOff), Math.max(0L, iSize),
-            syncVal
+        DeviceInfo info = device.getDeviceInfo();
+        LOGGER.info(
+            "[AmethystM0a] Live world render (minecraft={}, backend={}, driver={}, gpu={}, java={}, "
+                + "lwjgl={}, fabricLoader={}, fabricApi={}, sodium={}, vitrail={}, amethystRt={})",
+            SharedConstants.getCurrentVersion().id(), info.backendName(), info.driverInfo(), info.name(),
+            Runtime.version(), Version.getVersion(), modVersion("fabricloader"), modVersion("fabric-api"),
+            modVersion("sodium"), modVersion("vitrail"), modVersion("amethyst-rt")
         );
-        if (jniBridge.recordSectionUpload(desc)) {
-            tlasTracker.markReady(sx, sy, sz, meshVer);
-            jniBridge.flushReport(reportPath);
-        }
+        reportedWorldRender = true;
     }
 
-    static long extractVkHandle(Object bufferObj) {
-        if (bufferObj == null) return 0L;
-        if (bufferObj instanceof Number n) return n.longValue();
-        Class<?> cls = bufferObj.getClass();
-        for (String method : new String[] { "handle", "vkBuffer", "getHandle", "buffer" }) {
-            try {
-                Method m = cls.getMethod(method);
-                Object val = m.invoke(bufferObj);
-                if (val instanceof Number n && n.longValue() != 0L) {
-                    return n.longValue();
-                }
-            } catch (Throwable ignored) {
-            }
-        }
-        for (Class<?> c = cls; c != null && c != Object.class; c = c.getSuperclass()) {
-            for (Field f : c.getDeclaredFields()) {
-                if (f.getType() == long.class) {
-                    try {
-                        f.setAccessible(true);
-                        long val = f.getLong(bufferObj);
-                        if (val != 0L) return val;
-                    } catch (Throwable ignored) {
-                    }
-                }
-            }
-        }
-        return 0L;
+    private static String modVersion(String id) {
+        return FabricLoader.getInstance().getModContainer(id)
+            .map(mod -> mod.getMetadata().getVersion().getFriendlyString())
+            .orElse("missing");
     }
 }

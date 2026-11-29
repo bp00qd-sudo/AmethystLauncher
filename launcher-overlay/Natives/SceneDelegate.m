@@ -8,6 +8,8 @@
 #import "LauncherPreferences.h"
 #import "BackgroundManager.h"
 #import "UpdateChecker.h"
+#import "PLProfiles.h"
+#import "ShaderPackImporter.h"
 // ★ [MP-RESTORE] Terracotta 联机恢复
 #import "TerracottaManager.h"
 #import "TerracottaBridge.h"
@@ -16,6 +18,7 @@
 extern UIWindow *mainWindow;
 
 @interface SceneDelegate ()
+- (void)importShaderPackURLs:(NSSet<UIOpenURLContext *> *)contexts;
 @end
 
 @implementation SceneDelegate
@@ -85,6 +88,7 @@ extern UIWindow *mainWindow;
     }
 
     [self.window makeKeyAndVisible];
+    [self importShaderPackURLs:connectionOptions.URLContexts];
 
     // 立即应用背景（移除原来的 0.1s 延迟）：
     // 延迟会在启动时露出窗口底色形成"黑条"或"黑闪"。BackgroundManager 在其 init
@@ -293,6 +297,27 @@ extern UIWindow *mainWindow;
             self.window.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
         }
     }
+}
+
+- (void)scene:(UIScene *)scene openURLContexts:(NSSet<UIOpenURLContext *> *)URLContexts {
+    [self importShaderPackURLs:URLContexts];
+}
+
+- (void)importShaderPackURLs:(NSSet<UIOpenURLContext *> *)contexts {
+    NSMutableArray<NSURL *> *files = [NSMutableArray array];
+    for (UIOpenURLContext *context in contexts) {
+        NSURL *url = context.URL;
+        if (!url.isFileURL) continue;
+        NSString *extension = url.pathExtension.lowercaseString;
+        if ([extension isEqualToString:@"metal4pack"] || [extension isEqualToString:@"zip"]) {
+            [files addObject:url];
+        }
+    }
+    if (files.count == 0) return;
+    NSString *gameDirectory = amePCLVersionGameDirAbsolute(PLProfiles.current.selectedProfile, nil);
+    AMEImportShaderPacks(files, gameDirectory, ^(NSUInteger imported, NSArray<NSString *> *errors) {
+        AMEShowShaderPackImportResult(self.window.rootViewController, imported, errors);
+    });
 }
 
 - (void)sceneDidDisconnect:(UIScene *)scene {

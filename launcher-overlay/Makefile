@@ -205,6 +205,8 @@ METHOD_CHANGE_PLAT = \
 			*/libamethyst_metal4_rt.dylib) \
 				echo '[Amethyst] keeping minos 26.0 on $(2)'; \
 				ldid -S -M "$(2)"; ;; \
+			*/libMoltenVK_142.dylib) \
+				ldid -S -M "$(2)"; ;; \
 			*) \
 				vtool -arch arm64 -set-build-version $(1) 14.0 26.2 -replace -output "$(2)" "$(2)"; \
 				ldid -S -M "$(2)"; ;; \
@@ -1122,6 +1124,9 @@ payload: native dep_mg dep_shader_shims dep_openal_shim dep_angle_freeze dep_sdl
 		cp -f $(SIDECAR_DIST_DIR)/*.dylib $(WORKINGDIR)/AngelAuraAmethyst.app/Frameworks/ || exit 1; \
 		if [ -f "$(SIDECAR_DIST_DIR)/m0_marker.metallib" ]; then \
 			cp -f "$(SIDECAR_DIST_DIR)/m0_marker.metallib" $(WORKINGDIR)/AngelAuraAmethyst.app/Frameworks/ || exit 1; \
+		fi; \
+		if [ -f "$(SIDECAR_DIST_DIR)/amethyst.sun-shadow.metal4pack" ]; then \
+			cp -f "$(SIDECAR_DIST_DIR)/amethyst.sun-shadow.metal4pack" $(WORKINGDIR)/AngelAuraAmethyst.app/ || exit 1; \
 		fi; \
 		if [ -f "$(SIDECAR_DIST_DIR)/sidecar_manifest.json" ]; then \
 			cp -f "$(SIDECAR_DIST_DIR)/sidecar_manifest.json" $(WORKINGDIR)/AngelAuraAmethyst.app/Frameworks/ || exit 1; \

@@ -137,7 +137,10 @@ uint64_t g_shim_sync_counter = 0;
 bool ensure_mvk_loaded() {
     pthread_mutex_lock(&g_mvk_lock);
     if (!g_mvk_handle) {
-        g_mvk_handle = dlopen("@rpath/libMoltenVK.dylib", RTLD_LOCAL);
+        if (@available(iOS 26.0, *)) {
+            g_mvk_handle = dlopen("@rpath/libMoltenVK_142.dylib", RTLD_LOCAL);
+        }
+        if (!g_mvk_handle) g_mvk_handle = dlopen("@rpath/libMoltenVK.dylib", RTLD_LOCAL);
         if (!g_mvk_handle) {
             NSLog(@"[VulkanShim] Failed to dlopen @rpath/libMoltenVK.dylib: %s", dlerror());
             pthread_mutex_unlock(&g_mvk_lock);

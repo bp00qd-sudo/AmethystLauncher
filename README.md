@@ -22,9 +22,20 @@
 - `.github/workflows/` — 3 条确定性 CI 流水线（`metal4-sidecar.yml`、`mc-sidecar-mod.yml`、`launcher-ipa.yml`）
 - `codex/` — 架构审核记录（只读保留）
 
-## 当前阶段：M0 真实游戏 Spike（A18 · iOS 26）
+## M0a 真机验证
 
-1. 推送仓库至 GitHub 并触发 Actions（`launcher-ipa.yml` 自动联动编出含 Sidecar 的 `.ipa`/`.tipa`，`mc-sidecar-mod.yml` 产出 `amethyst-rt-m0-26.3-*.jar`）。
-2. 将 `.ipa`/`.tipa` 侧载到 A18 真机，把 Mod `.jar` 放入实例 `mods/`，在启动器启用 **MC 26.3 + Vulkan** 启动游戏进入世界。
-3. （可选）测试 FFM 在 TXM + `MirrorMappedCodeCache` 下稳定性时，在实例环境变量设置 `AMETHYST_ENABLE_FFM_NATIVE_ACCESS=1`。
-4. 导出启动器沙盒 `Documents/m0_spike_report.json` 与 `latestlog.txt` 核验 4 项 M0 Go/No-Go 门控是否全部 `"PASS"`。
+CI 在 `macos-26` 上使用 Xcode 26.2 和 iOS 26.2 SDK。`metal4-sidecar` 工作流上传独立的未签名诊断 IPA。`launcher-ipa` 构建 Air overlay，iOS 26 的 Vulkan 路径选择随包分发的 MoltenVK v1.4.2。`mc-sidecar-mod` 构建 Minecraft 26.3 诊断模组。
+
+在 macOS 上可以独立构建探针。
+
+```sh
+bash scripts/select_xcode_26_2.sh
+python3 scripts/m0a_baseline.py --download depends/m0a
+bash metal4-sidecar/m0a/build_ios.sh artifacts/m0a depends/m0a/MoltenVK-ios.tar
+```
+
+将探针按验收使用的签名方式安装到 iPhone 16。分别运行 MetalFX、Vulkan 流水提交和 Vulkan 等待完成三个探针，导出每份报告。MetalFX 记录 2× 与 3× 尺寸、深度格式和缩放／插帧输出。Vulkan 检查颜色和深度读回、跨帧复用、提交失败和释放等待。
+
+在同一设备安装启动器，以 Fabric Loader 0.19.5 创建 Minecraft 26.3 实例，把 Fabric API 0.166.2+26.3、Sodium 0.9.2、Vitrail 0.13.0-beta 和诊断模组放入 `mods/`。记录 iOS 小版本、签名和 entitlement。进世界后保存 `latestlog.txt` 中的 `[AmethystM0a] Live world render`、`[AmethystM0a] Native ABI no-op` 以及 `Documents/amethyst_m0_report.json`。运行时后端由 RenderPearl 上报，JNI 证据来自返回值校验。GPU 交接证据由独立探针产生。
+
+Air 当前打包 iOS 移植版 LWJGL 3.4.1。计划要求的 3.4.3 iOS SDL、Vulkan、shaderc 和 SPIRV-Cross ABI 待移植并验证。M0a 还需验证 Java 25 在固定签名及 JIT 配置下实际进入 Vulkan 世界，以及探针在真机上完成 GPU 检查。启动器可导入光影资源，内置太阳遮挡着色器随包分发。游戏内的 Metal 呈现、光照附件生产和 Vitrail `final` 交接待接入。

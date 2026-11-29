@@ -51,9 +51,8 @@ bool ame_m0_host_init_layer(void *ca_metal_layer);
 // Installs low-memory & thermal state observers for telemetry logging.
 void ame_m0_host_install_observers(void);
 
-// Resolves which Vulkan library name should be loaded at runtime:
-// returns "libamethyst_vulkan_shim.dylib" if bundled in Frameworks and not disabled
-// via AMETHYST_DISABLE_VK_SHIM=1, otherwise falls back to "libMoltenVK.dylib".
+// Use the pinned MoltenVK on supported iOS versions when it is bundled.
+// AMETHYST_ENABLE_M0_VK_SHIM=1 opts into the diagnostic shim.
 const char *ame_resolve_vulkan_lib_name(void);
 
 #ifdef __cplusplus

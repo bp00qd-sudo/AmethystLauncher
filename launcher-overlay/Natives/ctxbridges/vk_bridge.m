@@ -214,9 +214,8 @@ static bool vk_init(void) {
 
     NSLog(@"[VKBridge] Successfully loaded %s (handle=%p)", vkLib, h);
 
-    // 加载 MoltenVK 配置 API（若经 shim 加载则同步回查底层 libMoltenVK.dylib）
-    void *mvkHandle = dlopen("@rpath/" RENDERER_NAME_VULKAN, RTLD_NOLOAD) ?: h;
-    loadMoltenVKConfigAPIs(mvkHandle);
+    // 诊断 shim 转发同一加载器的配置入口。
+    loadMoltenVKConfigAPIs(h);
 
     // 记录 VSync 环境变量状态
     logVSyncEnvironment();

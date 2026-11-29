@@ -561,6 +561,7 @@ add_executable(AngelAuraAmethyst
 
   # Shader-related sources
   ShaderItem.m
+  ShaderPackImporter.m
   ShaderService.m
   ShaderVersion.m
   ShaderVersionTableViewCell.m

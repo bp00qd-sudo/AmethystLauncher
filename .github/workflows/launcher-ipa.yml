@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - main
+      - feature/metal4-iris
     paths-ignore:
       - '**.md'
   workflow_dispatch:
@@ -49,14 +50,7 @@ jobs:
             echo "sidecar_sha=${INPUT_SHA}" >> "$GITHUB_OUTPUT"
             echo "sidecar_run_id=${INPUT_RUN_ID}" >> "$GITHUB_OUTPUT"
           else
-            PICK=""
-            for app in $(ls -d /Applications/Xcode_26*.app /Applications/Xcode*.app 2>/dev/null | sort -V -r); do
-              v=$(basename "$app" | sed -E 's/Xcode_?([0-9]+).*/\1/')
-              if [ -n "$v" ] && [ "$v" -ge 26 ] 2>/dev/null; then PICK="$app"; break; fi
-            done
-            if [ -n "$PICK" ]; then
-              sudo xcode-select -s "$PICK/Contents/Developer"
-            fi
+            bash scripts/select_xcode_26_2.sh
             chmod +x metal4-sidecar/build_ios.sh
             SIDECAR_COMMIT="${{ github.sha }}" ./metal4-sidecar/build_ios.sh sidecar-dist
             echo "sidecar_sha=${{ github.sha }}" >> "$GITHUB_OUTPUT"
@@ -109,6 +103,13 @@ jobs:
         run: |
           set -euo pipefail
           source VERSION_PINS.env
+          python3 scripts/m0a_baseline.py --download "$RUNNER_TEMP/m0a" --only moltenvk --only java-ios
+          tar -xf "$RUNNER_TEMP/m0a/MoltenVK-ios.tar" -C "$RUNNER_TEMP/m0a"
+          MVK="$RUNNER_TEMP/m0a/MoltenVK/MoltenVK/dynamic/MoltenVK.xcframework/ios-arm64/MoltenVK.framework/MoltenVK"
+          cp "$MVK" launcher/Natives/resources/Frameworks/libMoltenVK_142.dylib
+          cp "$RUNNER_TEMP/m0a/MoltenVK/LICENSE" launcher/Natives/resources/MoltenVK-LICENSE.txt
+          mkdir -p launcher/depends
+          unzip -oq "$RUNNER_TEMP/m0a/jre25-ios-aarch64.zip" -d launcher/depends
           python3 - <<PY
           import hashlib, json, pathlib, sys
           m = json.loads(pathlib.Path("sidecar-dist/sidecar_manifest.json").read_text())
@@ -118,22 +119,14 @@ jobs:
               assert p.exists(), f"Missing {p}"
               actual = hashlib.sha256(p.read_bytes()).hexdigest()
               assert actual == expected_sha, f"SHA mismatch on {name}: {actual} != {expected_sha}"
-          mvk = pathlib.Path("launcher/Natives/resources/Frameworks/libMoltenVK.dylib").read_bytes()
+          mvk = pathlib.Path("launcher/Natives/resources/Frameworks/libMoltenVK_142.dylib").read_bytes()
           assert b"VK_EXT_metal_objects" in mvk and b"vkExportMetalObjectsEXT" in mvk, "libMoltenVK lacks VK_EXT_metal_objects"
           print("Sidecar manifest + MoltenVK export checks PASSED")
           PY
 
-      - name: Select Xcode 26+
+      - name: Select Xcode 26.2
         run: |
-          PICK=""
-          for app in $(ls -d /Applications/Xcode_26*.app /Applications/Xcode*.app 2>/dev/null | sort -V -r); do
-            v=$(basename "$app" | sed -E 's/Xcode_?([0-9]+).*/\1/')
-            if [ -n "$v" ] && [ "$v" -ge 26 ] 2>/dev/null; then PICK="$app"; break; fi
-          done
-          if [ -n "$PICK" ]; then
-            sudo xcode-select -s "$PICK/Contents/Developer"
-          fi
-          xcodebuild -version
+          bash scripts/select_xcode_26_2.sh
           SDKPATH_REAL=$(xcrun --sdk iphoneos --show-sdk-path)
           echo "SDKPATH=$SDKPATH_REAL" >> "$GITHUB_ENV"
           echo "DEVELOPER_DIR=$(xcode-select -p)" >> "$GITHUB_ENV"
@@ -203,6 +196,7 @@ jobs:
           set -euo pipefail
           APP="launcher/artifacts/Payload/AngelAuraAmethyst.app"
           echo "=== AngelAuraAmethyst ==="
+          test "$(xcrun lipo -archs "${APP}/AngelAuraAmethyst")" = arm64
           vtool -show-build "${APP}/AngelAuraAmethyst" | tee /tmp/vtool_app.txt
           grep -q "minos 14.0" /tmp/vtool_app.txt
           echo "=== libamethyst_vulkan_shim.dylib ==="
@@ -211,9 +205,13 @@ jobs:
           echo "=== libamethyst_metal4_rt.dylib ==="
           vtool -show-build "${APP}/Frameworks/libamethyst_metal4_rt.dylib" | tee /tmp/vtool_rt.txt
           grep -q "minos 26.0" /tmp/vtool_rt.txt
+          echo "=== libMoltenVK_142.dylib ==="
+          test "$(xcrun lipo -archs "${APP}/Frameworks/libMoltenVK_142.dylib")" = arm64
+          vtool -show-build "${APP}/Frameworks/libMoltenVK_142.dylib" | grep -F 'minos 15.0'
 
           test -f "${APP}/Frameworks/m0_marker.metallib"
           test -f "${APP}/Frameworks/sidecar_manifest.json"
+          test -f "${APP}/amethyst.sun-shadow.metal4pack"
           cat "${APP}/Frameworks/sidecar_manifest.json"
 
           if nm -u "${APP}/AngelAuraAmethyst" | grep -q "MTL4"; then
